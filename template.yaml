@@ -14,6 +14,10 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
       AttributeDefinitions:
         - AttributeName: id
           AttributeType: S
@@ -25,6 +29,23 @@ Resources:
     Type: AWS::Serverless::Api
     Properties:
       StageName: prod
+      # Every route needs the x-api-key header. SAM creates the key and a usage plan.
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          Throttle:
+            BurstLimit: 20
+            RateLimit: 10
+          Quota:
+            Limit: 10000
+            Period: DAY
+      # Stage-wide throttling: protects Lambda and DynamoDB cost even if the key leaks.
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
 
   ItemFunction:
     Type: AWS::Serverless::Function
@@ -43,19 +64,34 @@ Resources:
       Events:
         CreateItem:
           Type: Api
-          Properties: { RestApiId: !Ref ItemsApi, Path: /items, Method: post }
+          Properties:
+            RestApiId: !Ref ItemsApi
+            Path: /items
+            Method: post
         ListItems:
           Type: Api
-          Properties: { RestApiId: !Ref ItemsApi, Path: /items, Method: get }
+          Properties:
+            RestApiId: !Ref ItemsApi
+            Path: /items
+            Method: get
         GetItem:
           Type: Api
-          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: get }
+          Properties:
+            RestApiId: !Ref ItemsApi
+            Path: /items/{id}
+            Method: get
         UpdateItem:
           Type: Api
-          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: put }
+          Properties:
+            RestApiId: !Ref ItemsApi
+            Path: /items/{id}
+            Method: put
         DeleteItem:
           Type: Api
-          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: delete }
+          Properties:
+            RestApiId: !Ref ItemsApi
+            Path: /items/{id}
+            Method: delete
 
 Outputs:
   ApiUrl:
@@ -63,3 +99,6 @@ Outputs:
     Value: !Sub https://${ItemsApi}.execute-api.${AWS::Region}.amazonaws.com/prod/items
   TableName:
     Value: !Ref ItemsTable
+  ApiKeyId:
+    Description: "ID of the API key. Get its value with: aws apigateway get-api-key --api-key ID --include-value"
+    Value: !Ref ItemsApiApiKey

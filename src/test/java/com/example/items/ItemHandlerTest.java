@@ -53,11 +53,30 @@ class ItemHandlerTest {
     }
 
     @Test
+    void clientCannotChooseIdOrTimestamps() {
+        call("POST", null, "{\"id\":\"../../x\",\"name\":\"Pen\",\"price\":1,\"createdAt\":\"1999\"}");
+        Item saved = repo.data.values().iterator().next();
+        assertNotEquals("../../x", saved.getId());
+        assertNotEquals("1999", saved.getCreatedAt());
+    }
+
+    @Test
+    void securityHeadersOnEveryResponse() {
+        var res = call("GET", null, null);
+        assertEquals("nosniff", res.getHeaders().get("X-Content-Type-Options"));
+        assertEquals("no-store", res.getHeaders().get("Cache-Control"));
+    }
+
+    @Test
     void validation() {
         assertEquals(400, call("POST", null, "{\"price\":1}").getStatusCode());
         assertEquals(400, call("POST", null, "not json").getStatusCode());
         assertEquals(400, call("POST", null, "{\"name\":\"x\",\"price\":-1}").getStatusCode());
         assertEquals(404, call("PUT", "missing", "{\"name\":\"x\",\"price\":1}").getStatusCode());
+        assertEquals(400, call("POST", null, "{\"name\":\"" + "a".repeat(201) + "\",\"price\":1}").getStatusCode());
+        assertEquals(400, call("POST", null, "{\"name\":\"x\",\"price\":1e9}").getStatusCode());
+        assertEquals(400, call("POST", null, "x".repeat(ItemHandler.MAX_BODY_CHARS + 1)).getStatusCode());
+        assertEquals(405, call(null, null, null).getStatusCode());
         assertEquals(405, call("PATCH", null, null).getStatusCode());
     }
 }

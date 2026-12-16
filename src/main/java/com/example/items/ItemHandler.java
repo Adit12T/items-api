@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * One Lambda for all routes of the REST API:
@@ -24,7 +25,15 @@ public class ItemHandler implements RequestHandler<APIGatewayProxyRequestEvent, 
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-    private static final Map<String, String> HEADERS = Map.of("Content-Type", "application/json");
+    private static final Map<String, String> HEADERS = Map.of(
+            "Content-Type", "application/json",
+            "X-Content-Type-Options", "nosniff",
+            "Cache-Control", "no-store");
+    private static final Pattern UUID_PATTERN =
+            Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+    static final int MAX_BODY_CHARS = 10_000;
+    static final int MAX_NAME_CHARS = 200;
+    static final double MAX_PRICE = 1_000_000;
 
     private final ItemRepository repo;
 
@@ -42,6 +51,12 @@ public class ItemHandler implements RequestHandler<APIGatewayProxyRequestEvent, 
     public APIGatewayProxyResponseEvent handleRequest(APIGatewayProxyRequestEvent req, Context ctx) {
         String id = req.getPathParameters() == null ? null : req.getPathParameters().get("id");
         try {
+            if (id != null && !UUID_PATTERN.matcher(id).matches()) {
+                return error(404, "Item not found"); // ids are UUIDs; reject anything else before DynamoDB
+            }
+            if (req.getHttpMethod() == null) {
+                return error(405, "Method not allowed");
+            }
             return switch (req.getHttpMethod()) {
                 case "POST" -> create(req.getBody());
                 case "GET" -> id == null ? list(req.getQueryStringParameters()) : get(id);
@@ -52,7 +67,7 @@ public class ItemHandler implements RequestHandler<APIGatewayProxyRequestEvent, 
         } catch (BadRequest e) {
             return error(400, e.getMessage());
         } catch (Exception e) {
-            if (ctx != null) ctx.getLogger().log("ERROR " + e);
+            if (ctx != null) ctx.getLogger().log("ERROR " + e.getClass().getName());
             return error(500, "Internal server error");
         }
     }
@@ -105,6 +120,7 @@ public class ItemHandler implements RequestHandler<APIGatewayProxyRequestEvent, 
 
     private static Item parse(String body) {
         if (body == null || body.isBlank()) throw new BadRequest("Request body is required");
+        if (body.length() > MAX_BODY_CHARS) throw new BadRequest("Request body is too large");
         Item item;
         try {
             item = JSON.readValue(body, Item.class);
@@ -112,8 +128,16 @@ public class ItemHandler implements RequestHandler<APIGatewayProxyRequestEvent, 
             throw new BadRequest("Invalid JSON");
         }
         if (item.getName() == null || item.getName().isBlank()) throw new BadRequest("name is required");
-        if (item.getPrice() == null || item.getPrice() < 0) throw new BadRequest("price must be >= 0");
-        return item;
+        if (item.getName().length() > MAX_NAME_CHARS) throw new BadRequest("name must be at most " + MAX_NAME_CHARS + " characters");
+        Double price = item.getPrice();
+        if (price == null || !Double.isFinite(price) || price < 0 || price > MAX_PRICE) {
+            throw new BadRequest("price must be between 0 and " + (long) MAX_PRICE);
+        }
+        // Only name and price come from the client; id and timestamps are set by the server.
+        Item clean = new Item();
+        clean.setName(item.getName().strip());
+        clean.setPrice(price);
+        return clean;
     }
 
     private static APIGatewayProxyResponseEvent ok(int status, Object body) {

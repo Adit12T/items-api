@@ -14,7 +14,8 @@ AWS SAM (Serverless Application Model) deploys all the resources.
 | DELETE | `/items/{id}` | Delete an item     | 204          |
 
 Body for POST and PUT: `{"name": "Pen", "price": 2.5}`.
-The API sends 400 for bad input and 404 if the item does not exist.
+`name`: 1 to 200 characters. `price`: 0 to 1,000,000.
+The API sends 400 for bad input, 403 if the `x-api-key` header is missing or wrong, 404 if the item does not exist, and 429 if you send too many requests.
 
 ## Project files
 
@@ -47,25 +48,28 @@ The API sends 400 for bad input and 404 if the item does not exist.
    ```bash
    sam deploy --guided
    ```
-4. When SAM asks "ItemFunction has no authentication. Is this okay?", type `y`.
-5. Copy the `ApiUrl` value from the stack outputs.
+4. Copy the `ApiUrl` and `ApiKeyId` values from the stack outputs.
+5. Get the API key value. Do not commit this value or put it in a public place:
+   ```bash
+   export API_KEY=$(aws apigateway get-api-key --api-key <ApiKeyId> --include-value --query value --output text)
+   ```
 
 ## Procedure: test the API
 
 1. Create an item:
    ```bash
-   curl -X POST "$API_URL" -H "Content-Type: application/json" \
+   curl -X POST "$API_URL" -H "x-api-key: $API_KEY" -H "Content-Type: application/json" \
         -d '{"name":"Pen","price":2.5}'
    ```
 2. List the items:
    ```bash
-   curl "$API_URL"
+   curl -H "x-api-key: $API_KEY" "$API_URL"
    ```
 3. Get, update, or delete one item. Replace `<id>` with the `id` from step 1:
    ```bash
-   curl "$API_URL/<id>"
-   curl -X PUT "$API_URL/<id>" -H "Content-Type: application/json" -d '{"name":"Pencil","price":1}'
-   curl -X DELETE "$API_URL/<id>"
+   curl -H "x-api-key: $API_KEY" "$API_URL/<id>"
+   curl -X PUT "$API_URL/<id>" -H "x-api-key: $API_KEY" -H "Content-Type: application/json" -d '{"name":"Pencil","price":1}'
+   curl -X DELETE -H "x-api-key: $API_KEY" "$API_URL/<id>"
    ```
 
 ## Procedure: test locally
@@ -86,7 +90,9 @@ The API sends 400 for bad input and 404 if the item does not exist.
 
 ## Production notes
 
-- **Authentication:** the API is open. Add a Cognito authorizer, an IAM authorizer, or API keys before production use.
+- **Access control:** every route needs an API key (`x-api-key` header). A usage plan limits each key to 10 requests per second (burst 20) and 10,000 requests per day. The stage has the same throttle. An API key identifies a client; it is not strong authentication. For real users, add a Cognito or IAM authorizer.
+- **Input limits:** body at most 10,000 characters, `name` at most 200 characters, `price` 0 to 1,000,000. The server sets `id`, `createdAt` and `updatedAt`; the client cannot set them.
+- **Data protection:** DynamoDB has encryption at rest and point-in-time recovery.
 - **Scan:** `GET /items` uses a DynamoDB Scan. For large tables, use Query with a GSI (Global Secondary Index) and pagination.
 - **Cold start:** SnapStart is on. The SDK client is created once per container.
 - **Secrets:** do not put secrets in `template.yaml` or in the repository. Use AWS Secrets Manager or SSM (Systems Manager) Parameter Store.
