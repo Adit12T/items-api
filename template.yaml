@@ -1,0 +1,65 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless REST API - API Gateway + Lambda (Java 21) + DynamoDB
+
+Globals:
+  Function:
+    Runtime: java21
+    MemorySize: 1024
+    Timeout: 20
+    Architectures: [arm64]
+
+Resources:
+  ItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  ItemsApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+
+  ItemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: com.example.items.ItemHandler::handleRequest
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions   # cuts Java cold start
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ItemsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ItemsTable
+      Events:
+        CreateItem:
+          Type: Api
+          Properties: { RestApiId: !Ref ItemsApi, Path: /items, Method: post }
+        ListItems:
+          Type: Api
+          Properties: { RestApiId: !Ref ItemsApi, Path: /items, Method: get }
+        GetItem:
+          Type: Api
+          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: get }
+        UpdateItem:
+          Type: Api
+          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: put }
+        DeleteItem:
+          Type: Api
+          Properties: { RestApiId: !Ref ItemsApi, Path: /items/{id}, Method: delete }
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the REST API
+    Value: !Sub https://${ItemsApi}.execute-api.${AWS::Region}.amazonaws.com/prod/items
+  TableName:
+    Value: !Ref ItemsTable

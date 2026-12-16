@@ -1,0 +1,5 @@
+{
+  "httpMethod": "POST",
+  "path": "/items",
+  "body": "{\"name\":\"Pen\",\"price\":2.5}"
+}
